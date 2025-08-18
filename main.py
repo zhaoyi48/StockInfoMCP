@@ -5,6 +5,8 @@ import sqlite3
 import hashlib
 import akshare as ak
 from datetime import datetime
+from typing import Optional
+import json
 
 # Initialize SQLite connection for caching (persistent, lightweight database)
 conn = sqlite3.connect('cache.db', check_same_thread=False)
