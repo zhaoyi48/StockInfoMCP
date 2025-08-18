@@ -3,6 +3,7 @@ import adata
 import pandas as pd  # For DataFrame handling, if needed
 import sqlite3
 import hashlib
+import akshare as ak
 from datetime import datetime
 
 # Initialize SQLite connection for caching (persistent, lightweight database)
@@ -47,9 +48,15 @@ def set_to_cache(key: str, value: str):
 CACHE_TTLS = {
     "get_ths_concept_constituents": 86400,  # 1 day
     "get_ths_concept_details": 86400,  # 1 day
-    "get_recent_concept_fund_flows": 86400,  # 1 hour
+    "get_recent_concept_fund_flows": 86400,  # 1 day
     "get_stock_financial_core": 2592000,  # 30 days
     "get_hot_concept_20_ths": 86400,  # 1 day
+    "get_news": None,
+    "get_company_public_info": 1800,  # 30 minutes
+    "get_company_report": None,
+    "get_global_news": 1800,  # 30 minutes
+    "get_stock_individual_spot": 1800,  # 30 minutes
+    "get_current_time_and_weekday": 0,
 }
 
 mcp = FastMCP(
@@ -123,6 +130,86 @@ def get_hot_concept_20_ths() -> str:
     data = adata.sentiment.hot.hot_concept_20_ths()
     df = pd.DataFrame(data)
     json_data = df.to_json(orient="records", force_ascii=False)
+    set_to_cache(key, json_data)
+    return json_data
+
+@mcp.tool()
+def get_news(date: str) -> str:
+    """Get get_news as JSON./获取新闻文字稿"""
+    key = generate_cache_key("get_news", date=date)
+    ttl = CACHE_TTLS["get_news"]
+    cached = get_from_cache(key, ttl)
+    if cached:
+        return cached
+    data = ak.news_cctv(date=date)
+    json_data = data.to_json(orient="records", force_ascii=False)
+    set_to_cache(key, json_data)
+    return json_data
+
+@mcp.tool()
+def get_global_news() -> str:
+    """Get get_global_news as JSON./获取当日全球快讯"""
+    key = generate_cache_key("get_global_news")
+    ttl = CACHE_TTLS["get_global_news"]
+    cached = get_from_cache(key, ttl)
+    if cached:
+        return cached
+    data = ak.stock_info_global_sina()
+    json_data = data.to_json(orient="records", force_ascii=False)
+    set_to_cache(key, json_data)
+    return json_data
+
+@mcp.tool()
+def get_company_public_info(date: str) -> str:
+    """Get get_company_public_info as JSON./获取公司动态"""
+    key = generate_cache_key("get_company_public_info", date=date)
+    ttl = CACHE_TTLS["get_company_public_info"]
+    cached = get_from_cache(key, ttl)
+    if cached:
+        return cached
+    data = ak.stock_gsrl_gsdt_em(date=date)
+    json_data = data.to_json(orient="records", force_ascii=False)
+    set_to_cache(key, json_data)
+    return json_data
+
+@mcp.tool()
+def get_company_report(date: str) -> str:
+    """Get get_company_report as JSON. choice of {"XXXX0331", "XXXX0630", "XXXX0930", "XXXX1231"};/获取公司年报季报 日期例 {"XXXX0331", "XXXX0630", "XXXX0930", "XXXX1231"};"""
+    key = generate_cache_key("get_company_report", date=date)
+    ttl = CACHE_TTLS["get_company_report"]
+    cached = get_from_cache(key, ttl)
+    if cached:
+        return cached
+    data = ak.stock_yjbb_em(date=date)
+    json_data = data.to_json(orient="records", force_ascii=False)
+    set_to_cache(key, json_data)
+    return json_data
+
+@mcp.tool()
+def get_stock_individual_spot(stock_id: str) -> str:
+    """Get get_stock_individual_spot as JSON. /获取股票实时行情数据 证券代码，可以是 A 股个股代码，A 股场内基金代码，A 股指数"""
+    key = generate_cache_key("get_stock_individual_spot", stock=stock_id)
+    ttl = CACHE_TTLS["get_stock_individual_spot"]
+    cached = get_from_cache(key, ttl)
+    if cached:
+        return cached
+    data = ak.stock_individual_spot_xq(symbol=stock_id)
+    json_data = data.to_json(orient="records", force_ascii=False)
+    set_to_cache(key, json_data)
+    return json_data
+
+@mcp.tool()
+def get_current_time_and_weekday() -> str:
+    """Get current time and weekday as JSON./获取当前时间和星期"""
+    key = generate_cache_key("get_current_time_and_weekday")
+    ttl = CACHE_TTLS["get_current_time_and_weekday"]
+    cached = get_from_cache(key, ttl)
+    if cached:
+        return cached
+    now = datetime.now()
+    time_str = now.strftime("%Y-%m-%d %H:%M:%S")
+    weekday = now.strftime("%A")
+    json_data = json.dumps({"time": time_str, "weekday": weekday}, ensure_ascii=False)
     set_to_cache(key, json_data)
     return json_data
 

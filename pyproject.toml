@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "adata>=2.9.3",
+    "akshare>=1.17.35",
     "mcp[cli]>=1.13.0",
     "pandas>=2.3.1",
 ]
