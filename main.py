@@ -34,6 +34,8 @@ def get_from_cache(key: str, ttl: int) -> str | None:
         value, ts_str = result
         try:
             ts = datetime.fromisoformat(ts_str)
+            if ttl is None:
+                return value
             if (datetime.now() - ts).total_seconds() < ttl:
                 return value
         except ValueError:
@@ -53,7 +55,7 @@ CACHE_TTLS = {
     "get_recent_concept_fund_flows": 86400,  # 1 day
     "get_stock_financial_core": 2592000,  # 30 days
     "get_hot_concept_20_ths": 86400,  # 1 day
-    "get_news": None,
+    "get_news": 0,
     "get_company_public_info": 1800,  # 30 minutes
     "get_company_report": None,
     "get_global_news": 1800,  # 30 minutes
@@ -137,7 +139,7 @@ def get_hot_concept_20_ths() -> str:
 
 @mcp.tool()
 def get_news(date: str) -> str:
-    """Get get_news as JSON./获取新闻文字稿"""
+    """Get get_news as JSON./获取新闻文字稿，日期参数YYYYMMDD"""
     key = generate_cache_key("get_news", date=date)
     ttl = CACHE_TTLS["get_news"]
     cached = get_from_cache(key, ttl)
