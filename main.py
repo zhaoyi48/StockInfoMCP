@@ -18,6 +18,12 @@ cur.execute('''
         timestamp TEXT
     )
 ''')
+cur.execute('''
+    CREATE TABLE IF NOT EXISTS stocks (
+        code TEXT PRIMARY KEY,
+        name TEXT
+    )
+''')
 conn.commit()
 
 def generate_cache_key(func_name: str, **kwargs) -> str:
@@ -61,6 +67,11 @@ CACHE_TTLS = {
     "get_global_news": 1800,  # 30 minutes
     "get_stock_individual_spot": 1800,  # 30 minutes
     "get_current_time_and_weekday": 0,
+    "get_all_stock_info": 86400,
+    "get_stock_info_by_code": 86400,
+    "search_stock_info": 0,
+    "base_info": 2592000,# 30 days
+    "get_stock_main_business": 2592000,# 30 days
 }
 
 mcp = FastMCP(
@@ -83,7 +94,7 @@ def get_ths_concept_constituents(concept_code: str) -> str:
 
 @mcp.tool()
 def get_ths_concept_details(stock_code: str) -> str:
-    """Get details for a specific THS concept (code or name) as JSON./获取单只股票代码所属概念"""
+    """Get details for a specific THS concept (code or name) as JSON./获取单只股票代码所属概念，输入为6位数字代码"""
     key = generate_cache_key("get_ths_concept_details", stock_code=stock_code)
     ttl = CACHE_TTLS["get_ths_concept_details"]
     cached = get_from_cache(key, ttl)
@@ -111,7 +122,7 @@ def get_recent_concept_fund_flows(days: int = 5) -> str:
 
 @mcp.tool()
 def get_stock_financial_core(stock_code: str) -> str:
-    """Get financial core indicators for a stock as JSON./获取股票财务核心指标"""
+    """Get financial core indicators for a stock as JSON./获取股票财务核心指标，输入为6位数字代码"""
     key = generate_cache_key("get_stock_financial_core", stock_code=stock_code)
     ttl = CACHE_TTLS["get_stock_financial_core"]
     cached = get_from_cache(key, ttl)
@@ -125,7 +136,7 @@ def get_stock_financial_core(stock_code: str) -> str:
 
 @mcp.tool()
 def get_hot_concept_20_ths() -> str:
-    """Get hot_concept_20_ths as JSON./获取股票财务核心指标热门概念板块TOP20"""
+    """Get hot_concept_20_ths as JSON./获取股票财务核心指标热门概念板块TOP20 返回字段名称:(rank 排名,concept_code 概念代码,concept_name 概念名称,change_pct 涨跌幅（%）,hot_value 热度值,hot_tag	热度标签)"""
     key = generate_cache_key("get_hot_concept_20_ths")
     ttl = CACHE_TTLS["get_hot_concept_20_ths"]
     cached = get_from_cache(key, ttl)
@@ -191,7 +202,7 @@ def get_company_report(date: str) -> str:
 
 @mcp.tool()
 def get_stock_individual_spot(stock_id: str) -> str:
-    """Get get_stock_individual_spot as JSON. /获取股票实时行情数据 证券代码，可以是 A 股个股代码，A 股场内基金代码，A 股指数"""
+    """Get get_stock_individual_spot as JSON. /获取股票实时行情数据 证券代码，可以是 A 股个股代码（小写,不带点），A 股场内基金代码，A 股指数"""
     key = generate_cache_key("get_stock_individual_spot", stock=stock_id)
     ttl = CACHE_TTLS["get_stock_individual_spot"]
     cached = get_from_cache(key, ttl)
@@ -214,6 +225,92 @@ def get_current_time_and_weekday() -> str:
     time_str = now.strftime("%Y-%m-%d %H:%M:%S")
     weekday = now.strftime("%A")
     json_data = json.dumps({"time": time_str, "weekday": weekday}, ensure_ascii=False)
+    set_to_cache(key, json_data)
+    return json_data
+
+# @mcp.tool()
+def get_all_stock_info() -> str:
+    """Get get_all_stock_info as JSON./沪深京A股实时行情数据"""
+    key = generate_cache_key("get_all_stock_info")
+    ttl = CACHE_TTLS["get_all_stock_info"]
+    cached = get_from_cache(key, ttl)
+    if cached:
+        return cached
+    data = ak.stock_zh_a_spot_em()
+    json_data = data.to_json(orient="records", force_ascii=False)
+    set_to_cache(key, json_data)
+    return json_data
+
+def update_all_stock_info():
+    key_all = generate_cache_key("base_info")
+    ttl_all = CACHE_TTLS["base_info"]
+    cached_all = get_from_cache(key_all, ttl_all)
+    if cached_all is None:
+        data = ak.stock_zh_a_spot_em()
+        json_all = data.to_json(orient="records", force_ascii=False)
+        set_to_cache(key_all, json_all)
+        # Update stocks table
+        cur.execute("DELETE FROM stocks")
+        conn.commit()
+        for _, row in data.iterrows():
+            code = row.get("代码")
+            name = row.get("名称")
+            if code and name:
+                cur.execute("INSERT OR IGNORE INTO stocks (code, name) VALUES (?, ?)", (code, name))
+        conn.commit()
+
+@mcp.tool()
+def search_stock_info(query: str) -> str:
+    """Search for stock codes and names by fuzzy matching on code or name as JSON./按照代码或者公司名称模糊搜索股票基础代码/名称信息"""
+    # First, ensure the stock data is up to date
+    key_all = generate_cache_key("base_info")
+    ttl_all = CACHE_TTLS["base_info"]
+    cached_all = get_from_cache(key_all, ttl_all)
+    if cached_all is None:
+        update_all_stock_info()
+    # Now, check search cache
+    key = generate_cache_key("search_stock_info", query=query)
+    ttl = CACHE_TTLS["search_stock_info"]
+    cached = get_from_cache(key, ttl)
+    if cached:
+        return cached
+    # Query the table
+    cur.execute("SELECT code, name FROM stocks WHERE code LIKE ? OR name LIKE ?", (f'%{query}%', f'%{query}%'))
+    results = cur.fetchall()
+    df = pd.DataFrame(results, columns=["code", "name"])
+    json_data = df.to_json(orient="records", force_ascii=False)
+    set_to_cache(key, json_data)
+    return json_data
+
+@mcp.tool()
+def get_stock_info_by_code(stock_code: str) -> str:
+    """Get stock information by exact code as JSON./按照股票代码精确搜索股票当日行情数据，输入为6位数字代码"""
+    key = generate_cache_key("get_stock_info_by_code", stock_code=stock_code)
+    ttl = CACHE_TTLS["get_stock_info_by_code"]
+    cached = get_from_cache(key, ttl)
+    if cached:
+        return cached
+    # Ensure all stock info is up to date
+    all_json = get_all_stock_info()  # this will fetch or from cache
+    df = pd.read_json(all_json, orient="records")
+    matching = df[df["代码"] == stock_code]
+    if matching.empty:
+        json_data = json.dumps({"error": "No matching stock found"}, ensure_ascii=False)
+    else:
+        json_data = matching.to_json(orient="records", force_ascii=False)
+    set_to_cache(key, json_data)
+    return json_data
+
+@mcp.tool()
+def get_stock_main_business(stock_code: str) -> str:
+    """Get main business introduction for a stock as JSON./获取股票主营业务介绍，输入为6位数字代码"""
+    key = generate_cache_key("get_stock_main_business", stock_code=stock_code)
+    ttl = CACHE_TTLS["get_stock_main_business"]
+    cached = get_from_cache(key, ttl)
+    if cached:
+        return cached
+    data = ak.stock_zyjs_ths(symbol=stock_code)
+    json_data = data.to_json(orient="records", force_ascii=False)
     set_to_cache(key, json_data)
     return json_data
 
