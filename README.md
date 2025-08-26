@@ -1,13 +1,13 @@
-# StockMCP –  金融数据查询MCP
+# StockMCP –  股市数据查询MCP
 
-> **StockMCP** 是一个基于 **FastMCP** 的MCP插件，基于AkShare\Adata开发。
+> **StockMCP** 是一个基于 **FastMCP** 的MCP插件，使用AkShare\Adata开发。
 
 ---
 
 ## 📦 目录
 
 - [功能概览](#功能概览)
-- [运行服务器](#运行服务器)
+- [部署MCP服务器](#部署MCP服务器)
 - [缓存机制](#缓存机制)
 
 ---
@@ -21,7 +21,7 @@
 | 📊 基金流向 | `get_recent_concept_fund_flows` | 近 N 日所有概念的基金流向 |
 | 📊 财务 | `get_stock_financial_core` | 股票财务核心指标 |
 | 📊 热度 | `get_hot_concept_20_ths` | 热门概念 TOP20 |
-| 📰 新闻 | `get_news` | 当天新闻稿 |
+| 📰 新闻 | `get_news` | 新闻稿 |
 | 🌎 全球资讯 | `get_global_news` | 全球快讯 |
 | 📄 公告 | `get_company_public_info` | 公司公告 |
 | 📄 报告 | `get_company_report` | 公司年报/季报 |
@@ -35,7 +35,7 @@
 
 ---
 
-## 🚀 运行服务器
+## 🚀 部署MCP服务器
 
 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/)
 
@@ -62,7 +62,7 @@ uv sync
 
 ## 🗃️ 缓存机制
 
-- **SQLite**：`cache.db` 用于缓存 API 调用结果和基准数据（股票、ETF）。
+- **SQLite**：用于缓存 API 调用结果和基准数据（股票、ETF）。
 
 > 缓存可降低对外部接口的请求频次，可自定义缓存时长。
 
