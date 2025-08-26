@@ -24,6 +24,12 @@ cur.execute('''
         name TEXT
     )
 ''')
+cur.execute('''
+    CREATE TABLE IF NOT EXISTS etf_info (
+        code TEXT PRIMARY KEY,
+        name TEXT
+    )
+''')
 conn.commit()
 
 def generate_cache_key(func_name: str, **kwargs) -> str:
@@ -72,6 +78,8 @@ CACHE_TTLS = {
     "search_stock_info": 0,
     "base_info": 2592000,# 30 days
     "get_stock_main_business": 2592000,# 30 days
+    "etf_info": 2592000,# 30 days
+    "search_etf_info": 0,
 }
 
 mcp = FastMCP(
@@ -242,6 +250,7 @@ def get_all_stock_info() -> str:
     return json_data
 
 def update_all_stock_info():
+    """Update all stock info to database./更新基础信息表"""
     key_all = generate_cache_key("base_info")
     ttl_all = CACHE_TTLS["base_info"]
     cached_all = get_from_cache(key_all, ttl_all)
@@ -261,7 +270,15 @@ def update_all_stock_info():
 
 @mcp.tool()
 def search_stock_info(query: str) -> str:
-    """Search for stock codes and names by fuzzy matching on code or name as JSON./按照代码或者公司名称模糊搜索股票基础代码/名称信息"""
+    """
+    Search for stock codes and names by fuzzy matching on code or name.
+    按照股票代码或公司名称模糊搜索股票基础信息。   
+    支持逗号分隔的多关键字查询，例如：300001,华为,601006   
+    返回列表形式的 JSON，每条记录包含 `code` 与 `name`。
+    """
+    keywords = [kw.strip() for kw in query.split(',') if kw.strip()]
+    if not keywords:
+        return json.dumps([], ensure_ascii=False)
     # First, ensure the stock data is up to date
     key_all = generate_cache_key("base_info")
     ttl_all = CACHE_TTLS["base_info"]
@@ -275,10 +292,19 @@ def search_stock_info(query: str) -> str:
     if cached:
         return cached
     # Query the table
-    cur.execute("SELECT code, name FROM stocks WHERE code LIKE ? OR name LIKE ?", (f'%{query}%', f'%{query}%'))
-    results = cur.fetchall()
-    df = pd.DataFrame(results, columns=["code", "name"])
-    json_data = df.to_json(orient="records", force_ascii=False)
+    result_set = set()          # 用于去重
+    for kw in keywords:
+        cur.execute(
+            "SELECT code, name FROM stocks WHERE code LIKE ? OR name LIKE ?",
+            (f'%{kw}%', f'%{kw}%')
+        )
+        rows = cur.fetchall()
+        for row in rows:
+            if row:             # 保险防止空行
+                result_set.add((row[0], row[1]))
+    # 5. 构造返回值
+    result_list = [{"code": code, "name": name} for code, name in result_set]
+    json_data = json.dumps(result_list, ensure_ascii=False)
     set_to_cache(key, json_data)
     return json_data
 
@@ -311,6 +337,62 @@ def get_stock_main_business(stock_code: str) -> str:
         return cached
     data = ak.stock_zyjs_ths(symbol=stock_code)
     json_data = data.to_json(orient="records", force_ascii=False)
+    set_to_cache(key, json_data)
+    return json_data
+
+def update_all_etf_info():
+    """Update all stock info to database./更新基础信息表"""
+    key_all = generate_cache_key("etf_info")
+    ttl_all = CACHE_TTLS["etf_info"]
+    cached_all = get_from_cache(key_all, ttl_all)
+    if cached_all is None:
+        data = pd.DataFrame(adata.fund.info.all_etf_exchange_traded_info())
+        json_all = data.to_json(orient="records", force_ascii=False)
+        set_to_cache(key_all, json_all)
+        # Update stocks table
+        cur.execute("DELETE FROM etf_info")
+        conn.commit()
+        for _, row in data.iterrows():
+            code = row.get("fund_code")
+            name = row.get("short_name")
+            if code and name:
+                cur.execute("INSERT OR IGNORE INTO etf_info (code, name) VALUES (?, ?)", (code, name))
+        conn.commit()
+
+@mcp.tool()
+def search_etf_info(query: str) -> str:
+    """
+    Search for ETF codes and names by fuzzy matching on code or name.  
+    支持逗号分隔（",") 的多关键字查询，例如：0050,科创,0054
+    返回值为 JSON，列表中的每一项均包含 `code` 与 `name` 字段。"""
+    # First, ensure the stock data is up to date
+    keywords = [kw.strip() for kw in query.split(',') if kw.strip()]
+    if not keywords:
+        return json.dumps([], ensure_ascii=False)
+    key_all = generate_cache_key("etf_info")
+    ttl_all = CACHE_TTLS["etf_info"]
+    cached_all = get_from_cache(key_all, ttl_all)
+    if cached_all is None:
+        update_all_etf_info()
+    # Now, check search cache
+    key = generate_cache_key("search_etf_info", query=query)
+    ttl = CACHE_TTLS["search_etf_info"]
+    cached = get_from_cache(key, ttl)
+    if cached:
+        return cached
+    result_set = set()
+    for kw in keywords:
+        cur.execute(
+            "SELECT code, name FROM etf_info WHERE code LIKE ? OR name LIKE ?",
+            (f'%{kw}%', f'%{kw}%')
+        )
+        rows = cur.fetchall()
+        for row in rows:
+            if row:            # 保险防止空行
+                result_set.add((row[0], row[1]))
+    result_list = [{"code": code, "name": name} for code, name in result_set]
+    # Query the table
+    json_data = json.dumps(result_list, ensure_ascii=False)
     set_to_cache(key, json_data)
     return json_data
 
