@@ -1,6 +1,6 @@
-# StockMCP –  股市数据查询MCP
+# StockInfoMCP –  股市信息查询MCP
 
-> **StockMCP** 是一个基于 **FastMCP** 的MCP插件，使用AkShare\Adata开发。
+> **StockInfoMCP** 是一个基于 **FastMCP** 的MCP插件，使用AkShare\Adata开发。
 
 ---
 
