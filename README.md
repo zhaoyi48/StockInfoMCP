@@ -46,11 +46,11 @@ uv sync
 3. Add mcp config
 ```json
 "mcpServers": {
-    "stock-mcp": {
+    "stock-info-mcp": {
         "command": "uv",
         "args": [
             "--directory",
-            "/path/to/stock-mcp",
+            "/path/to/StockInfoMCP",
             "run",
             "main.py"
         ]
