@@ -447,6 +447,102 @@ def analyze_t_suitability(df: pd.DataFrame, window=20):
         "expected_t_sell_zone": expected_high
     }
 
+def calc_a_share_fee(buy_price, sell_price, shares, is_shanghai=True, commission_rate=0.00025):
+    buy_amount = buy_price * shares
+    sell_amount = sell_price * shares
+
+    # 佣金
+    buy_commission = max(buy_amount * commission_rate, 5)
+    sell_commission = max(sell_amount * commission_rate, 5)
+
+    # 印花税（仅卖出）
+    stamp_tax = sell_amount * 0.001
+
+    # 过户费（仅沪市）
+    transfer_fee = (buy_amount + sell_amount) * 0.00001 if is_shanghai else 0
+
+    total_fee = buy_commission + sell_commission + stamp_tax + transfer_fee
+
+    return {
+        "buy_commission": round(buy_commission, 2),
+        "sell_commission": round(sell_commission, 2),
+        "stamp_tax": round(stamp_tax, 2),
+        "transfer_fee": round(transfer_fee, 2),
+        "total_fee": round(total_fee, 2)
+    }
+
+def calc_break_even_price(buy_price, shares, is_shanghai=True, commission_rate=0.00025):
+    buy_amount = buy_price * shares
+    buy_commission = max(buy_amount * commission_rate, 5)
+    transfer_fee = buy_amount * 0.00001 if is_shanghai else 0
+
+    cost = buy_amount + buy_commission + transfer_fee
+
+    # 反推卖出价使得盈亏=0
+    # sell_price * shares - sell_commission - stamp_tax - transfer_fee = cost
+    # 近似解：
+    fee_rate = commission_rate + 0.001 + (0.00001 if is_shanghai else 0)
+    break_even_price = cost / (shares * (1 - fee_rate))
+
+    return round(break_even_price, 3)
+
+def calc_t_profit(buy_price, sell_price, shares, is_shanghai=True):
+    fee = calc_a_share_fee(buy_price, sell_price, shares, is_shanghai)
+
+    buy_amount = buy_price * shares
+    sell_amount = sell_price * shares
+
+    profit = sell_amount - buy_amount - fee["total_fee"]
+
+    return {
+        "gross_profit": round(sell_amount - buy_amount, 2),
+        "total_fee": fee["total_fee"],
+        "net_profit": round(profit, 2),
+        "profit_rate": round(profit / buy_amount * 100, 2)
+    }
+
+
+def analyze_t_suitability_with_fee(df: pd.DataFrame, shares=100, is_shanghai=True):
+    high = df["high"]
+    low = df["low"]
+    close = df["close"]
+
+    tr = pd.concat([
+        high - low,
+        (high - close.shift()).abs(),
+        (low - close.shift()).abs()
+    ], axis=1).max(axis=1)
+
+    atr = tr.rolling(20).mean().iloc[-1]
+    current_price = close.iloc[-1]
+
+    # 预测做T区间
+    expected_buy = round(current_price - atr * 0.6, 2)
+    expected_sell = round(current_price + atr * 0.6, 2)
+
+    # 计算收益
+    profit_info = calc_t_profit(expected_buy, expected_sell, shares, is_shanghai)
+
+    # 保本价
+    break_even = calc_break_even_price(expected_buy, shares, is_shanghai)
+
+    # 是否值得做T
+    if profit_info["net_profit"] > 0 and profit_info["profit_rate"] > 0.3:
+        t_advice = "可以做T"
+    else:
+        t_advice = "不建议做T（手续费吞噬利润）"
+
+    return {
+        "t_advice": t_advice,
+        "current_price": round(current_price, 2),
+        "expected_buy_price": expected_buy,
+        "expected_sell_price": expected_sell,
+        "break_even_price": break_even,
+        "net_profit": profit_info["net_profit"],
+        "profit_rate_pct": profit_info["profit_rate"],
+        "fee": profit_info["total_fee"]
+    }
+
 
 
 # ==============================
@@ -474,7 +570,8 @@ CACHE_TTLS = {
     "get_stock_technical_indicators": 1800,   # 30分钟
     "get_stock_trade_advice": 1800,
     "get_kline_data": 1800,   # 行情缓存60秒
-    "get_stock_t_suitability": 1800
+    "get_stock_t_suitability": 18000,
+    "get_stock_t_suitability_with_fee": 18000
 }
 
 # ==============================
@@ -825,6 +922,32 @@ def get_stock_t_suitability(stock_code: str) -> str:
     df = get_kline_df(stock_code, "daily", 120)
 
     result = analyze_t_suitability(df)
+
+    return json.dumps(safe_json(result), ensure_ascii=False)
+
+@mcp.tool()
+@cached_tool("get_stock_t_suitability_with_fee")
+def get_stock_t_suitability_with_fee(stock_code: str, shares: int = 100) -> str:
+    """
+    基于历史日线数据预测未来是否适合做T(包含手续费)
+
+    返回：
+    - 做T适配度等级
+    - 综合评分（0~100）
+    - 日均振幅
+    - ATR 波动空间
+    - 布林带宽度
+    - 均值回归强度
+    - 预期未来做T区间
+    """
+
+    # 判断是否沪市
+    is_shanghai = stock_code.startswith("6")
+
+    # 复用你已有的行情缓存接口
+    df = get_kline_df(stock_code, "daily", 120)
+
+    result = analyze_t_suitability_with_fee(df, shares, is_shanghai)
 
     return json.dumps(safe_json(result), ensure_ascii=False)
 
